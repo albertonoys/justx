@@ -74,15 +74,57 @@ class SourcesPane(ListView):
 
         if local_sources:
             self.append(make_header("Local"))
-            for source in local_sources:
-                self.append(SourceListItem(Label(f"  {source.display_name}"), source=source))
+            for source, label in self._tree_labels(local_sources):
+                self.append(SourceListItem(Label(label), source=source))
 
         if global_sources:
             self.append(make_header("Global"))
-            for source in global_sources:
-                self.append(SourceListItem(Label(f"  {source.display_name}"), source=source))
+            for source, label in self._tree_labels(global_sources):
+                self.append(SourceListItem(Label(label), source=source))
 
         self.call_after_refresh(lambda: setattr(self, "index", first_enabled_index(self)))
+
+    @staticmethod
+    def _tree_labels(sources: list[Source]) -> list[tuple[Source, str]]:
+        """Compute display labels with box-drawing tree lines for nested modules."""
+        result: list[tuple[Source, str]] = []
+
+        all_parts = [
+            s.module_path.split("::") if s.module_path and "::" in s.module_path else None
+            for s in sources
+        ]
+
+        has_sibling_after: list[dict[int, bool]] = [{} for _ in sources]
+        seen_children: dict[tuple[str, ...], set[str]] = {}
+
+        for i in range(len(sources) - 1, -1, -1):
+            parts = all_parts[i]
+            if parts is None:
+                continue
+            for k in range(1, len(parts)):
+                parent = tuple(parts[:k])
+                child = parts[k]
+                after = seen_children.get(parent)
+                has_sibling_after[i][k] = after is not None and not after <= {child}
+                seen_children.setdefault(parent, set()).add(child)
+
+        for i, source in enumerate(sources):
+            parts = all_parts[i]
+            if parts is None:
+                result.append((source, f"  {source.display_name}"))
+                continue
+
+            leaf = parts[-1]
+            depth = len(parts) - 1
+            is_last = not has_sibling_after[i].get(depth, False)
+
+            prefix = "  "
+            for level in range(1, depth):
+                prefix += "│   " if has_sibling_after[i].get(level, False) else "    "
+
+            connector = "└── " if is_last else "├── "
+            result.append((source, prefix + connector + leaf))
+        return result
 
     def on_list_view_highlighted(self, event: ListView.Highlighted) -> None:
         if isinstance(event.item, SourceListItem):
